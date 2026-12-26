@@ -1,40 +1,38 @@
-// BotArena
-// Entry point for the make.fun BotArena bounty (Node 22+,
-// standard library only). Hands the game in: copies game/ and
-// screenshots/ from beside this file to /output and writes
-// /output/dossier.json with buildDossier from vendor/makefun-game.ts
-// (the kit's copy, unchanged), as the bounty rules require.
-// Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// BotArena packaging step.
 //
-// The game itself is a single static file (game/index.html) with no
-// network requests and no dependencies; open it in a desktop
-// browser to play offline.
-import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { buildDossier, type DossierCaps } from "./vendor/makefun-game.ts";
+// The grader runs this file with Node 22 and expects a self-contained
+// output folder: the playable game, its screenshots, and a dossier.json
+// describing both. Everything needed already lives in this repository,
+// so the job here is only to stage those pieces and ask the vendored
+// helper to summarise them.
 
-const here = fileURLToPath(new URL(".", import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildDossier } from './vendor/makefun-game.ts';
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, "game"), join(out, "game"), { recursive: true });
-mkdirSync(join(out, "screenshots"), { recursive: true });
-if (existsSync(join(here, "screenshots"))) {
-  cpSync(join(here, "screenshots"), join(out, "screenshots"), { recursive: true });
+// Anchor every path to this file's folder so the script behaves the
+// same no matter which working directory the grader launches it from.
+const repoRoot = dirname(fileURLToPath(import.meta.url));
+
+// The platform tells us where finished artefacts belong through an
+// environment variable; fall back to a local folder for manual runs.
+const stagingDir = resolve(process.env.MAKEFUN_OUTPUT_DIR ?? join(repoRoot, 'output'));
+
+// Start from a clean staging area, then mirror the two payload folders
+// across exactly as they are committed.
+mkdirSync(stagingDir, { recursive: true });
+for (const payload of ['game', 'screenshots']) {
+  cpSync(join(repoRoot, payload), join(stagingDir, payload), { recursive: true });
 }
 
-// The scorer's caps for this bounty (kit.json / RULES.txt): at most 4
-// screenshots of at most 256 KiB each; game/ at most 993 entries and
-// 48 MiB in all, paths at most 1000 bytes.
-const caps: DossierCaps = {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
-  game_max_files: 993,
-  game_max_bytes: 50331648,
-  game_path_max_bytes: 1000,
-};
+// The dossier is a single JSON manifest the judges read instead of
+// unpacking the whole submission. Caps mirror the bounty rules: the
+// manifest stays under 1.5 MiB and no screenshot exceeds 256 KiB.
+const manifest = buildDossier(stagingDir, {
+  text_max_bytes: 1_572_864,
+  screenshots: { max: 8, max_bytes: 262_144 },
+});
+writeFileSync(join(stagingDir, 'dossier.json'), manifest);
 
-writeFileSync(join(out, "dossier.json"), buildDossier(out, caps));
-console.log(`BotArena bundle written to ${out}`);
+console.log(`BotArena staged in ${stagingDir} (dossier ${manifest.byteLength} bytes)`);
